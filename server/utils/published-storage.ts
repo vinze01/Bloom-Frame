@@ -53,6 +53,29 @@ export function matchesToken(hash: string, value: string) {
     Buffer.from(tokenHash(value), 'hex'),
   )
 }
+function publishingFailure(
+  stage: 'object-upload' | 'database-insert',
+  error: unknown,
+) {
+  const details = error as {
+    name?: string
+    code?: string
+    cause?: { code?: string }
+    $metadata?: { httpStatusCode?: number }
+  } | null
+  console.error('Keepsake publishing failed', {
+    stage,
+    type: details?.name,
+    code: details?.code ?? details?.cause?.code,
+    status: details?.$metadata?.httpStatusCode,
+  })
+  return createError({
+    statusCode: 503,
+    statusMessage:
+      'The gift could not be saved. Check the publishing storage or try again.',
+    data: { service: stage === 'object-upload' ? 'image-storage' : 'database' },
+  })
+}
 export async function saveKeepsake(
   event: H3Event,
   gift: { recipient: string; message: string; reveal: boolean },
@@ -83,14 +106,18 @@ export async function saveKeepsake(
     return result
   }
   const { database, objects, bucket } = publishedStorage(event)
-  await objects.send(
-    new PutObjectCommand({
-      Bucket: bucket,
-      Key: objectKey(slug),
-      ContentType: 'image/jpeg',
-      Body: photo,
-    }),
-  )
+  try {
+    await objects.send(
+      new PutObjectCommand({
+        Bucket: bucket,
+        Key: objectKey(slug),
+        ContentType: 'image/jpeg',
+        Body: photo,
+      }),
+    )
+  } catch (error) {
+    throw publishingFailure('object-upload', error)
+  }
   try {
     await database.query(
       'INSERT INTO keepsakes (slug, token_hash, recipient, message, reveal, expires_at) VALUES ($1,$2,$3,$4,$5,$6)',
@@ -108,7 +135,7 @@ export async function saveKeepsake(
     await objects
       .send(new DeleteObjectCommand({ Bucket: bucket, Key: objectKey(slug) }))
       .catch(() => {})
-    throw error
+    throw publishingFailure('database-insert', error)
   }
   return result
 }
