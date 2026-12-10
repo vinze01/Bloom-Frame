@@ -1,0 +1,1 @@
+<template><GalleryPage inspiration /></template>
