@@ -43,12 +43,7 @@ async function remove() {
       Drafts are saved in the browser that created them. Use Download PNG or
       Download JPEG to keep a copy elsewhere.
     </p>
-    <h2>Restore Ad-Free</h2>
-    <p>
-      Enter your purchase recovery code on the
-      <NuxtLink to="/pricing" class="text-link">Ad-Free page</NuxtLink>.
-    </p>
-    <form class="restore-form" @submit.prevent="remove">
+    <form class="gift-delete-form" @submit.prevent="remove">
       <h2>Delete a published gift</h2>
       <label
         >Private management code<input

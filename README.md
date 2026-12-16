@@ -4,7 +4,7 @@ Bloomframe is a browser photobooth and stationery studio. Create a film strip or
 
 ## Run locally
 
-Use Node.js 22.12 or newer and pnpm. The app uses Nuxt 4, Vue 3, TypeScript, Tailwind CSS, and Canvas 2D. Publishing uses a private persistent directory or PostgreSQL and private S3-compatible object storage. Ad-Free uses Stripe Checkout. QR images are generated in the browser.
+Use Node.js 22.12 or newer and pnpm. The app uses Nuxt 4, Vue 3, TypeScript, Tailwind CSS, and Canvas 2D. Publishing uses a private persistent directory or PostgreSQL and private S3-compatible object storage. QR images are generated in the browser.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -52,28 +52,12 @@ On a loopback address, `pnpm dev` starts with file-backed publishing in the priv
 3. Configure a **private**, preferably unversioned S3 bucket. Set `NUXT_S3_REGION`, `NUXT_S3_BUCKET`, `NUXT_S3_KEY`, and `NUXT_S3_SECRET`. Set `NUXT_S3_ENDPOINT` for a compatible provider requiring path-style access. Limit the key to GetObject, PutObject, and DeleteObject on the `keepsakes/` prefix.
 4. Set a 31-day expiration on that prefix as a backstop for interrupted uploads and expired gifts. If versioning is enabled, configure removal of noncurrent versions as well, or use an unversioned bucket for immediate erasure.
 5. Run scheduled database cleanup once a day, after the bucket lifecycle has had time to run: `DELETE FROM keepsakes WHERE expires_at < now() - interval '2 days';`
-6. Enforce a 5.6 MB JSON body ceiling on the publish endpoint at your ingress, rate-limit publish, media, checkout, and restore requests, and set provider storage quotas. Keep request bodies and authorization headers out of access logs.
+6. Enforce a 5.6 MB JSON body ceiling on the publish endpoint at your ingress, rate-limit publish and media requests, and set provider storage quotas. Keep request bodies and authorization headers out of access logs.
 
-The free published format has a 4 MiB JPEG cap, one finished image per gift, and at most 30 days of link access. The app issues a random public slug and a separate private deletion token. Private media is served through an expiry/revocation check and a no-store response. The original photographs stay in the browser, where importing re-encodes each image and removes its metadata. Both backends store only the flattened composition and gift metadata. Browser previews never create a published object. Drafts use IndexedDB.
-
-## Stripe payments
-
-Ad-Free promotions are hidden by default. Set `NUXT_PUBLIC_SHOW_AD_FREE_PROMOTION=true` to show them. The pricing page and purchase recovery remain available directly.
-
-Configure `NUXT_STRIPE_KEY`, a one-time Checkout Price in `NUXT_STRIPE_PRICE`, and a long stable random `NUXT_SESSION_SECRET`. Keep the same price and secret for existing purchases. Stripe shows the actual currency and amount before payment. Use Stripe test mode on a dedicated test deployment first. Use only live Stripe credentials for a public production service.
-
-Returning from Checkout verifies the paid order and binds it to the browser that started the purchase. If the payment went through but the checkout return was interrupted, use **Check a recent purchase on this browser** within seven days. Save the issued recovery code to restore access on another device. The server rechecks claimed orders against Stripe, including payment, price, refund, and dispute status. Support can assist customers who lose their recovery code once you define an operator process for verifying receipts and issuing a replacement. This release does not send its own purchase emails.
-
-## Advertising
-
-Ads are off by default. The `journal` unit is reserved for editorial content in Inspiration. Configure `NUXT_ADS_CLIENT` and `NUXT_ADS_JOURNAL_SLOT` and enable `NUXT_ADS_ENABLED` after the site and placement are approved. Disable Auto ads. Integrate your Google-certified consent management platform where required. On consent changes, set `window.bloomframeAdConsent` from the CMP’s verified state and dispatch `new Event('bloomframe:ad-consent')`. The code never requests the AdSense script without that signal and a successful server-side eligibility check. Set `NUXT_PUBLIC_AD_PLACEHOLDERS=true` for the labelled development-only placement preview.
-
-- [Google Publisher Policies](https://support.google.com/adsense/answer/10502938)
-- [Google consent management requirements](https://support.google.com/adsense/answer/13554116)
-- [Stripe Checkout fulfillment and session verification](https://docs.stripe.com/checkout/fulfillment)
+The published format has a 4 MiB JPEG cap, one finished image per gift, and at most 30 days of link access. The app issues a random public slug and a separate private deletion token. Private media is served through an expiry/revocation check and a no-store response. The original photographs stay in the browser, where importing re-encodes each image and removes its metadata. Both backends store only the flattened composition and gift metadata. Browser previews never create a published object. Drafts use IndexedDB.
 
 ## Deployment and current limits
 
-Deploy the Nuxt Node server behind TLS and set `NUXT_PUBLIC_SUPPORT_EMAIL` to the operator’s support address. Review the privacy and terms pages against your real operating entity, data processors, and retention rules before a public launch. Preserve no-store and robots headers for recipient pages and APIs. Serve the app at the origin root. Keep S3 and Stripe credentials server-side.
+Deploy the Nuxt Node server behind TLS and set `NUXT_PUBLIC_SUPPORT_EMAIL` to the operator’s support address. Review the privacy and terms pages against your real operating entity, data processors, and retention rules before a public launch. Preserve no-store and robots headers for recipient pages and APIs. Serve the app at the origin root. Keep storage credentials server-side.
 
 Voice messages are outside this release. Drafts and deletion links saved in the browser are device-specific. Retain a downloaded image and any private codes you need to use from a different device. Physical camera switching depends on what the browser and device expose.

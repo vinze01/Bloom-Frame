@@ -26,7 +26,7 @@ export function deployment(event: H3Event) {
       origin = url.origin
     if (!config.siteOrigin && !localOrigin) origin = ''
   } catch {
-    /* Sharing and checkout need a valid origin. */
+    /* Sharing needs a valid origin. */
   }
   const cloud = Boolean(
     config.databaseUrl &&
@@ -59,12 +59,5 @@ export function deployment(event: H3Event) {
     localOrigin,
     publishing: Boolean(origin && (cloud || directory)),
     backend: cloud ? 'cloud' : directory ? 'file' : null,
-    checkout: Boolean(
-      config.siteOrigin &&
-        origin &&
-        config.stripeKey &&
-        config.stripePrice &&
-        config.sessionSecret.length >= 32,
-    ),
   }
 }

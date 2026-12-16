@@ -7,7 +7,7 @@
   "dependencies": {
     "nuxt": "^4.2.0", "vue": "^3.5.0", "vue-router": "^5.5.3",
     "qrcode": "^1.5.4", "zod": "^4.1.0",
-    "@aws-sdk/client-s3": "^3.950.0", "pg": "^8.16.0", "stripe": "^20.0.0",
+    "@aws-sdk/client-s3": "^3.950.0", "pg": "^8.16.0",
     "@fontsource-variable/dm-sans": "^5.2.0", "@fontsource/instrument-serif": "^5.2.0", "lucide-vue-next": "^0.555.0"
   },
   "devDependencies": { "typescript": "^5.9.0", "vue-tsc": "^3.1.0", "@types/node": "^24.0.0", "@types/pg": "^8.15.0", "@types/qrcode": "^1.5.5", "tailwindcss": "^4.1.0", "@tailwindcss/vite": "^4.1.0" }

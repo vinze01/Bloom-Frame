@@ -65,7 +65,6 @@ const shown = computed(() =>
         </p>
       </article>
     </div>
-    <AdSlot v-if="inspiration" placement="journal" />
     <TemplateDialog v-model="selected" />
   </section>
 </template>

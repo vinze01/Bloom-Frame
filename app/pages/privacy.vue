@@ -17,13 +17,6 @@
       to skip personal pages. Revoke the link and remove the gift using its
       private management code.
     </p>
-    <h2>Advertising and purchases</h2>
-    <p>
-      Eligible editorial pages may request ads from Google when advertising and
-      consent are configured. Stripe processes payments when checkout is
-      available. Bloomframe uses a signed browser cookie to verify Ad-Free and
-      provides a private recovery code for other devices.
-    </p>
     <NuxtLink class="text-link" to="/support"
       >Get help with a privacy request</NuxtLink
     >

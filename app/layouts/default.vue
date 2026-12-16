@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { ArrowUpRight, Menu, X } from 'lucide-vue-next'
+import { Menu, X } from 'lucide-vue-next'
 const menu = ref(false)
-const { showAdFreePromotion } = useRuntimeConfig().public
 const route = useRoute()
 watch(
   () => route.path,
@@ -44,9 +43,6 @@ const links = [
           link.label
         }}</NuxtLink>
       </nav>
-      <NuxtLink v-if="showAdFreePromotion" to="/pricing" class="nav-upgrade"
-        >Go Ad-Free <ArrowUpRight :size="14"
-      /></NuxtLink>
     </div>
   </header>
   <main id="main"><slot /></main>
@@ -60,11 +56,10 @@ const links = [
         <p>Little moments, made into keepsakes.</p>
       </div>
       <nav aria-label="Footer navigation">
-        <NuxtLink to="/inspiration">Inspiration</NuxtLink
-        ><NuxtLink v-if="showAdFreePromotion" to="/pricing">Ad-Free</NuxtLink
-        ><NuxtLink to="/privacy">Privacy</NuxtLink
-        ><NuxtLink to="/terms">Terms</NuxtLink
-        ><NuxtLink to="/support">Support</NuxtLink>
+        <NuxtLink to="/inspiration">Inspiration</NuxtLink>
+        <NuxtLink to="/privacy">Privacy</NuxtLink>
+        <NuxtLink to="/terms">Terms</NuxtLink>
+        <NuxtLink to="/support">Support</NuxtLink>
         <a href="https://buymeacoffee.com/vinze">Buy Me a Coffee</a>
       </nav>
     </div>

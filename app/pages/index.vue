@@ -14,7 +14,6 @@ import {
 } from 'lucide-vue-next'
 import { samplePhoto, templates } from '~/data/templates'
 import type { Template } from '~/data/templates'
-const { showAdFreePromotion } = useRuntimeConfig().public
 const selected = ref<Template | null>(null)
 const demo = ref(false)
 const demoFrames = [
@@ -213,16 +212,6 @@ const features = [
         </p>
       </div>
     </div>
-  </section>
-  <section v-if="showAdFreePromotion" class="shell pricing-note">
-    <div>
-      <h2>Room for a little creativity.</h2>
-      <p>
-        Every studio tool is free to use. The optional Ad-Free upgrade removes
-        ads from eligible pages.
-      </p>
-    </div>
-    <NuxtLink class="button secondary" to="/pricing">Explore Ad-Free</NuxtLink>
   </section>
   <TemplateDialog v-model="selected" />
 </template>
