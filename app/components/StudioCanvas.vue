@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Move, RotateCw, Scaling, Trash2 } from 'lucide-vue-next'
+import { Minus, Move, Plus, RotateCw, Scaling, SlidersHorizontal, Trash2 } from 'lucide-vue-next'
 import {
   artworkSize,
   clamp,
@@ -13,7 +13,7 @@ import {
   rotate,
   stickerGeometry,
 } from '~/utils/canvas-elements'
-import type { Point, Selection } from '~/utils/canvas-elements'
+import type { PhotoAdjustment, Point, Selection } from '~/utils/canvas-elements'
 import type { Template } from '~/data/templates'
 import { loadPhoto, renderArtwork } from '~/utils/artwork'
 import type { Draft } from '~/utils/artwork'
@@ -22,13 +22,13 @@ const props = defineProps<{
   draft: Draft
   template: Template
   label: string
-  photoOnly?: boolean
 }>()
 const selection = defineModel<Selection | null>('selection', { required: true })
 const emit = defineEmits<{ edit: [patch: Partial<Draft>]; painted: [] }>()
 const canvas = ref<HTMLCanvasElement>()
 const surface = ref<SVGSVGElement>()
 const captionControl = ref<HTMLButtonElement>()
+const photoZoomControl = ref<HTMLButtonElement>()
 const caption = shallowRef<ReturnType<typeof renderArtwork>>()
 const transient = shallowRef<Partial<Draft> | null>(null)
 const current = computed(() =>
@@ -56,9 +56,9 @@ const activeBox = computed(() => {
     ? frames.value[selected.index]
     : boxes.value[selected.index]
 })
-const stickerControls = computed(() => {
+const transformControls = computed(() => {
   const box = activeBox.value
-  if (props.photoOnly || selection.value?.type !== 'sticker' || !box) return
+  if (!box || selection.value?.type === 'caption') return
   const corner = rotate({ x: box.width / 2, y: box.height / 2 }, box.angle)
   const other = rotate({ x: box.width / 2, y: -box.height / 2 }, box.angle)
   const right = Math.max(Math.abs(corner.x), Math.abs(other.x))
@@ -71,8 +71,14 @@ const stickerControls = computed(() => {
     move: toPercent(box.x, box.y),
     rotate: toPercent(box.x, box.y - bottom),
     resize: toPercent(box.x + right, box.y + bottom),
+    options: toPercent(box.x - right, box.y),
   }
 })
+const photoAdjustment = computed(() =>
+  selection.value?.type === 'photo'
+    ? current.value.adjustments?.[selection.value.index] ?? defaultPhoto
+    : defaultPhoto,
+)
 const cache = new Map<string, Promise<HTMLImageElement | null>>()
 const pointers = new Map<number, Point>()
 type Mode = 'move' | 'resize' | 'rotate'
@@ -152,7 +158,13 @@ async function focusCaption() {
   await nextTick()
   captionControl.value?.focus()
 }
-defineExpose({ snapshot, focusCaption })
+async function focusPhoto(index: number) {
+  if (!props.draft.photos[index] || !frames.value[index]) return
+  selection.value = { type: 'photo', index }
+  await nextTick()
+  photoZoomControl.value?.focus()
+}
+defineExpose({ snapshot, focusCaption, focusPhoto })
 onMounted(async () => {
   mounted = true
   schedulePaint()
@@ -188,11 +200,12 @@ function position(event: PointerEvent): Point {
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 const direction = (center: Point, p: Point) =>
   (Math.atan2(p.y - center.y, p.x - center.x) * 180) / Math.PI
+const wrapAngle = (angle: number) => ((angle + 540) % 360) - 180
 function start(event: PointerEvent, mode: Mode = 'move', useSelection = false) {
   if (event.button !== 0 || pointers.size >= 2) return
   const point = position(event)
   if (gesture) {
-    if (gesture.pick.type !== 'photo' || pointers.size !== 1) return
+    if (gesture.pick.type !== 'photo' || gesture.mode !== 'move' || pointers.size !== 1) return
     pointers.set(event.pointerId, point)
     const [a, b] = [...pointers.values()] as [Point, Point]
     gesture.pinch = Math.max(1, distance(a, b))
@@ -201,13 +214,11 @@ function start(event: PointerEvent, mode: Mode = 'move', useSelection = false) {
     surface.value?.setPointerCapture(event.pointerId)
     return
   }
-  const index = props.photoOnly
-    ? -1
-    : boxes.value.findLastIndex((box) => !!box && contains(box, point, 5))
+  const index = boxes.value.findLastIndex((box) => !!box && contains(box, point, 5))
   const photo = frames.value.findLastIndex(
     (frame, i) => !!props.draft.photos[i] && contains(frame, point),
   )
-  const hitCaption = !props.photoOnly && props.draft.caption.trim() &&
+  const hitCaption = props.draft.caption.trim() &&
     caption.value && contains(caption.value.box, point, 8)
   const pick: Selection | null =
     useSelection
@@ -219,7 +230,7 @@ function start(event: PointerEvent, mode: Mode = 'move', useSelection = false) {
           : photo >= 0
             ? { type: 'photo', index: photo }
             : null
-  if (pick || !props.photoOnly) selection.value = pick
+  selection.value = pick
   if (!pick) return
   const box = activeBox.value
   if (!box) return
@@ -267,20 +278,22 @@ function move(event: PointerEvent) {
   }
   if (pick.type === 'photo') {
     const original = base.adjustments?.[pick.index] ?? defaultPhoto
+    if (mode === 'resize') {
+      zoom = distance(box, point) / Math.max(1, distance(box, start))
+    } else if (mode === 'rotate') {
+      const rotation = wrapAngle(original.rotation + direction(box, point) - direction(box, start))
+      transient.value = updatePhoto(pick.index, original, { rotation })
+      return
+    }
     const before = relative(start, box)
     const next = relative(point, box)
-    const adjustments = [...(base.adjustments ?? [])]
-    adjustments[pick.index] = {
-      ...original,
-      x: clamp(original.x + ((next.x - before.x) / box.width) * 100, -100, 100),
-      y: clamp(
-        original.y + ((next.y - before.y) / box.height) * 100,
-        -100,
-        100,
-      ),
+    transient.value = updatePhoto(pick.index, original, {
       zoom: clamp(original.zoom * zoom, 0.25, 5),
-    }
-    transient.value = { adjustments }
+      ...(mode === 'move' && {
+        x: clamp(original.x + ((next.x - before.x) / box.width) * 100, -100, 100),
+        y: clamp(original.y + ((next.y - before.y) / box.height) * 100, -100, 100),
+      }),
+    })
     return
   }
   if (pick.type !== 'sticker') return
@@ -306,9 +319,36 @@ function move(event: PointerEvent) {
     }
   } else {
     const angle = item.angle + direction(box, point) - direction(box, start)
-    stickers[pick.index] = { ...item, angle: ((angle + 540) % 360) - 180 }
+    stickers[pick.index] = { ...item, angle: wrapAngle(angle) }
   }
   transient.value = { stickers }
+}
+function updatePhoto(index: number, original: PhotoAdjustment, patch: Partial<PhotoAdjustment>) {
+  const adjustments = [...(props.draft.adjustments ?? [])]
+  adjustments[index] = { ...original, ...patch }
+  return { adjustments }
+}
+function editPhoto(patch: Partial<PhotoAdjustment>) {
+  const pick = selection.value
+  if (pick?.type !== 'photo' || gesture) return
+  emit('edit', updatePhoto(pick.index, photoAdjustment.value, patch))
+}
+function zoomPhoto(amount: number) {
+  editPhoto({ zoom: clamp(photoAdjustment.value.zoom + amount, 0.25, 5) })
+}
+function photoKeys(event: KeyboardEvent, mode: Mode) {
+  const delta = arrowDirections[event.key]
+  if (!delta) return
+  event.preventDefault()
+  const step = event.shiftKey ? 5 : 1
+  const change = (delta.x - delta.y) * step
+  const adjustment = photoAdjustment.value
+  if (mode === 'resize') zoomPhoto(change * 0.05)
+  else if (mode === 'rotate') editPhoto({ rotation: wrapAngle(adjustment.rotation + change) })
+  else editPhoto({
+    x: clamp(adjustment.x + delta.x * step, -100, 100),
+    y: clamp(adjustment.y + delta.y * step, -100, 100),
+  })
 }
 function nudgeSticker(event: KeyboardEvent, mode: Mode) {
   const delta = arrowDirections[event.key]
@@ -332,7 +372,7 @@ function nudgeSticker(event: KeyboardEvent, mode: Mode) {
   } else if (mode === 'resize') {
     stickers[pick.index] = { ...sticker, size: clamp(sticker.size + direction * step, 5, 55) }
   } else {
-    stickers[pick.index] = { ...sticker, angle: ((sticker.angle + direction * step + 540) % 360) - 180 }
+    stickers[pick.index] = { ...sticker, angle: wrapAngle(sticker.angle + direction * step) }
   }
   emit('edit', { stickers })
 }
@@ -395,7 +435,7 @@ function finish(event: PointerEvent) {
         />
       </g>
     </svg>
-    <template v-if="selection?.type === 'caption' && activeBox && !photoOnly">
+    <template v-if="selection?.type === 'caption' && activeBox">
       <button
         ref="captionControl"
         type="button"
@@ -417,14 +457,65 @@ function finish(event: PointerEvent) {
         <Trash2 :size="15" aria-hidden="true" />
       </button>
     </template>
-    <template v-if="stickerControls">
+    <template v-if="selection?.type === 'photo' && transformControls">
+      <button
+        class="sticker-grip sticker-grip-move"
+        :style="transformControls.move"
+        aria-label="Move photo with arrow keys"
+        @keydown="photoKeys($event, 'move')"
+      >
+        <Move :size="15" aria-hidden="true" />
+      </button>
+      <button
+        class="sticker-grip sticker-grip-rotate"
+        :style="transformControls.rotate"
+        aria-label="Rotate photo"
+        title="Drag to rotate"
+        @pointerdown="start($event, 'rotate', true)"
+        @keydown="photoKeys($event, 'rotate')"
+      >
+        <RotateCw :size="15" aria-hidden="true" />
+      </button>
+      <button
+        ref="photoZoomControl"
+        class="sticker-grip sticker-grip-resize"
+        :style="transformControls.resize"
+        aria-label="Zoom photo"
+        title="Drag to zoom"
+        @pointerdown="start($event, 'resize', true)"
+        @keydown="photoKeys($event, 'resize')"
+      >
+        <Scaling :size="15" aria-hidden="true" />
+      </button>
+      <details :key="selection.index" class="photo-frame-options" :style="transformControls.options">
+        <summary class="sticker-grip photo-options-grip" aria-label="Photo options" title="Photo options">
+          <SlidersHorizontal :size="15" aria-hidden="true" />
+        </summary>
+        <div class="photo-options-panel">
+          <div class="photo-options-zoom">
+            <button class="icon-button" aria-label="Zoom out" :disabled="photoAdjustment.zoom <= 0.25" @click="zoomPhoto(-0.1)">
+              <Minus :size="15" />
+            </button>
+            <span>{{ Math.round(photoAdjustment.zoom * 100) }}%</span>
+            <button class="icon-button" aria-label="Zoom in" :disabled="photoAdjustment.zoom >= 5" @click="zoomPhoto(0.1)">
+              <Plus :size="15" />
+            </button>
+          </div>
+          <button class="button secondary" @click="editPhoto({ fit: photoAdjustment.fit === 'cover' ? 'contain' : 'cover' })">
+            {{ photoAdjustment.fit === 'cover' ? 'Show full photo' : 'Fill frame' }}
+          </button>
+          <button class="text-link" @click="editPhoto(defaultPhoto)">Reset photo</button>
+        </div>
+      </details>
+    </template>
+    <template v-if="selection?.type === 'sticker' && transformControls">
       <p class="sr-only" id="sticker-keyboard-help">
         Use the arrow keys to adjust the sticker. Hold Shift for larger steps.
       </p>
       <button
         type="button"
         class="sticker-grip sticker-grip-move"
-        :style="stickerControls.move"
+        :style="transformControls.move"
         aria-label="Move sticker"
         aria-describedby="sticker-keyboard-help"
         @keydown="nudgeSticker($event, 'move')"
@@ -434,7 +525,7 @@ function finish(event: PointerEvent) {
       <button
         type="button"
         class="sticker-grip sticker-grip-rotate"
-        :style="stickerControls.rotate"
+        :style="transformControls.rotate"
         aria-label="Rotate sticker"
         aria-describedby="sticker-keyboard-help"
         title="Drag to rotate"
@@ -446,7 +537,7 @@ function finish(event: PointerEvent) {
       <button
         type="button"
         class="sticker-grip sticker-grip-resize"
-        :style="stickerControls.resize"
+        :style="transformControls.resize"
         aria-label="Resize sticker"
         aria-describedby="sticker-keyboard-help"
         title="Drag to resize"

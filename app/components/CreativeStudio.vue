@@ -16,10 +16,9 @@ import { findTemplate, samplePhoto, templates } from '~/data/templates'
 import type { StickerKind, Template } from '~/data/templates'
 import { filters, importPhoto, makeDraft } from '~/utils/artwork'
 import StudioCanvas from './StudioCanvas.vue'
-import { defaultCaption, defaultPhoto } from '~/utils/canvas-elements'
+import { defaultCaption } from '~/utils/canvas-elements'
 import type {
   CaptionStyle,
-  PhotoAdjustment,
   Selection,
 } from '~/utils/canvas-elements'
 import type { Draft } from '~/utils/artwork'
@@ -54,21 +53,6 @@ const photoIndex = computed(() =>
     ? selected.value.index
     : null,
 )
-const photoEditor = ref<HTMLDialogElement>()
-const photoEditorOpen = ref(false)
-const photoAdjustmentPreview = shallowRef<PhotoAdjustment>()
-const canvasDraft = computed(() => {
-  const live = photoAdjustmentPreview.value
-  const index = photoIndex.value
-  if (!live || index === null) return draft.value
-  const adjustments = [...(draft.value.adjustments ?? [])]
-  adjustments[index] = live
-  return { ...draft.value, adjustments }
-})
-watch(photoIndex, () => {
-  photoAdjustmentPreview.value = undefined
-  if (photoIndex.value === null) photoEditor.value?.close()
-})
 const uploadTarget = ref<number | null>(null)
 const status = ref('')
 const ready = ref(false)
@@ -204,34 +188,8 @@ function setPhoto(slot: number, source: string | null) {
   change({ photos, adjustments })
   selected.value = source ? { type: 'photo', index: slot } : null
 }
-function editPhoto(patch: Partial<PhotoAdjustment>) {
-  photoAdjustmentPreview.value = undefined
-  const index = photoIndex.value
-  if (index === null) return
-  const adjustments = [...(draft.value.adjustments ?? [])]
-  adjustments[index] = { ...defaultPhoto, ...adjustments[index], ...patch }
-  change({ adjustments })
-}
-function previewPhoto(patch: Partial<PhotoAdjustment>) {
-  const index = photoIndex.value
-  if (index === null) return
-  photoAdjustmentPreview.value = {
-    ...defaultPhoto,
-    ...draft.value.adjustments?.[index],
-    ...patch,
-  }
-}
-function openPhotoEditor(index: number | null = photoIndex.value) {
-  const slot = index ?? draft.value.photos.slice(0, draft.value.count).findIndex(Boolean)
-  const dialog = photoEditor.value
-  if (!dialog || dialog.open || slot < 0 || !draft.value.photos[slot]) return
-  selected.value = { type: 'photo', index: slot }
-  dialog.showModal()
-  photoEditorOpen.value = true
-}
-function closePhotoEditor() {
-  photoAdjustmentPreview.value = undefined
-  photoEditorOpen.value = false
+function selectPhoto(index: number) {
+  void canvas.value?.focusPhoto(index)
 }
 function editCaption(patch: Partial<CaptionStyle>) {
   change({
@@ -445,28 +403,6 @@ onBeforeUnmount(() => {
       </div>
     </header>
     <p v-if="status" class="status" role="status">{{ status }}</p>
-    <dialog
-      ref="photoEditor"
-      class="paper-dialog photo-editor"
-      aria-labelledby="photo-editor-title"
-      @close="closePhotoEditor"
-    >
-      <div class="photo-editor-content">
-        <header class="photo-editor-heading">
-          <h2 id="photo-editor-title">Adjust photo {{ (photoIndex ?? 0) + 1 }}</h2>
-          <button class="button primary" @click="photoEditor?.close()">Done</button>
-        </header>
-        <div class="photo-editor-layout">
-          <div id="photo-editor-preview" class="photo-editor-preview"></div>
-          <PhotoAdjustmentTools
-            v-if="photoEditorOpen && photoIndex !== null"
-            :value="canvasDraft.adjustments?.[photoIndex] ?? defaultPhoto"
-            @preview="previewPhoto"
-            @edit="editPhoto"
-          />
-        </div>
-      </div>
-    </dialog>
     <div class="studio-grid">
       <aside class="studio-assets">
         <div class="tool-group">
@@ -572,8 +508,8 @@ onBeforeUnmount(() => {
                   <Camera :size="13" /></button
                 ><button
                   :aria-label="'Adjust photo ' + n"
-                  aria-haspopup="dialog"
-                  @click="openPhotoEditor(n - 1)"
+                  :aria-pressed="photoIndex === n - 1"
+                  @click="selectPhoto(n - 1)"
                 >
                   <SlidersHorizontal :size="14" /></button
                 ><button
@@ -607,27 +543,16 @@ onBeforeUnmount(() => {
           @capture="capturePhoto"
           @close="cameraSlots = null"
         />
-        <Teleport to="#photo-editor-preview" :disabled="!photoEditorOpen">
-          <StudioCanvas
-            ref="canvas"
-            v-model:selection="selected"
-            :draft="canvasDraft"
-            :template="template"
-            :label="canvasLabel"
-            :photo-only="photoEditorOpen"
-            @edit="change"
-            @painted="painted = true"
-          />
-        </Teleport>
+        <StudioCanvas
+          ref="canvas"
+          v-model:selection="selected"
+          :draft="draft"
+          :template="template"
+          :label="canvasLabel"
+          @edit="change"
+          @painted="painted = true"
+        />
         <div class="canvas-toolbar">
-          <button
-            v-if="hasPhotos"
-            class="button secondary"
-            aria-haspopup="dialog"
-            @click="openPhotoEditor()"
-          >
-            <SlidersHorizontal :size="16" /> Adjust photo
-          </button>
           <button
             class="button primary"
             :disabled="!painted || !hasPhotos || !!cameraSlots"
