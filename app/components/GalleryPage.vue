@@ -29,7 +29,7 @@ const shown = computed(() =>
           : 'A small collection of photo strips, paper keepsakes, and letters to make your own.'
       }}
     </p>
-    <div class="filters" aria-label="Template categories">
+    <div class="filters" role="group" aria-label="Template categories">
       <button
         v-for="category in categories"
         :key="category"

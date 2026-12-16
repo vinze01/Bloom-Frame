@@ -8,6 +8,7 @@ import {
   defaultCaption,
   defaultPhoto,
   fonts,
+  clamp,
 } from './canvas-elements'
 import type { Box, CaptionStyle, PhotoAdjustment } from './canvas-elements'
 
@@ -254,6 +255,7 @@ function drawCaption(
   w: number,
   h: number,
 ) {
+  if (!d.caption.trim()) return
   const style = { ...defaultCaption, ...d.captionStyle }
   const maxWidth = w - 68
   const rows = d.caption.split('\n').slice(0, 4)
@@ -266,23 +268,21 @@ function drawCaption(
     ctx.font = 'bold ' + style.size + 'px Georgia, serif'
   ctx.textAlign = style.align
   ctx.letterSpacing = style.spacing + 'px'
+  const widths = rows.map((row) => Math.min(ctx.measureText(row).width, maxWidth))
+  const width = Math.max(...widths)
+  const align = style.align === 'left' ? 0 : style.align === 'right' ? 1 : 0.5
+  const lineHeight = Math.min(
+    style.size * style.lineHeight,
+    (h - 34 - style.size * 1.1) / Math.max(1, rows.length - 1),
+  )
+  const above = (rows.length - 1) * lineHeight + style.size * 0.86
+  const below = style.size * 0.24
+  const x = clamp((style.x * w) / 100, 17 + align * width, w - 17 - (1 - align) * width)
+  const baseline = clamp(h - 61 + (style.y * h) / 100, 17 + above, h - 17 - below)
   rows.forEach((row, i) => {
-    const rowWidth = Math.min(ctx.measureText(row).width, maxWidth)
-    const left =
-      style.align === 'left'
-        ? 0
-        : style.align === 'right'
-          ? rowWidth
-          : rowWidth / 2
-    const x = Math.max(
-      17 + left,
-      Math.min(w - 17 - (rowWidth - left), (style.x * w) / 100),
-    )
-    const y =
-      h -
-      61 +
-      (style.y * h) / 100 +
-      (i - (rows.length - 1)) * style.size * style.lineHeight
+    const rowWidth = widths[i]!
+    const left = align * rowWidth
+    const y = baseline - (rows.length - 1 - i) * lineHeight
     if (row && style.highlight) {
       ctx.fillStyle = style.highlight
       ctx.fillRect(
@@ -296,6 +296,17 @@ function drawCaption(
     ctx.fillText(row, x, y, maxWidth)
   })
   ctx.restore()
+  return {
+    box: {
+      x: x + (0.5 - align) * width,
+      y: baseline + (below - above) / 2,
+      width,
+      height: above + below,
+      angle: 0,
+    },
+    x,
+    baseline,
+  }
 }
 function drawPaperDetails(
   ctx: CanvasRenderingContext2D,
@@ -386,7 +397,7 @@ export function renderArtwork(
   )
   const frames = photoBoxes(d, template).map((box) => frameGeometry(box, w, h))
   frames.forEach((frame, i) => drawPhoto(ctx, frame, images[i], d, i))
-  drawCaption(ctx, d, w, h)
+  const caption = drawCaption(ctx, d, w, h)
   ctx.fillStyle = d.ink
   ctx.font = '14px "DM Sans Variable", sans-serif'
   ctx.fillText(
@@ -406,4 +417,5 @@ export function renderArtwork(
       sticker.source ? stickerImages.get(sticker.source) : null,
     )
   })
+  return caption
 }

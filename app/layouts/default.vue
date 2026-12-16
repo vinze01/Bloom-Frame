@@ -39,9 +39,14 @@ const links = [
         aria-label="Main navigation"
         :class="{ open: menu }"
       >
-        <NuxtLink v-for="link in links" :key="link.to" :to="link.to">{{
-          link.label
-        }}</NuxtLink>
+        <NuxtLink
+          v-for="link in links"
+          :key="link.to"
+          :to="link.to"
+          @click="menu = false"
+        >
+          {{ link.label }}
+        </NuxtLink>
       </nav>
     </div>
   </header>

@@ -5,7 +5,7 @@ defineProps<{ template: Template }>()
 defineEmits<{ preview: [template: Template] }>()
 </script>
 <template>
-  <button class="template-card" @click="$emit('preview', template)">
+  <button class="template-card" aria-haspopup="dialog" @click="$emit('preview', template)">
     <TemplateArt :template="template" />
     <span class="template-meta"
       ><span
