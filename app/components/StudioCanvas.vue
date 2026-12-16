@@ -1,13 +1,16 @@
 <script setup lang="ts">
+import { Move, RotateCw, Scaling, Trash2 } from 'lucide-vue-next'
 import {
   artworkSize,
   clamp,
   contains,
+  defaultCaption,
   defaultPhoto,
   frameGeometry,
   photoBoxes,
   placeSticker,
   relative,
+  rotate,
   stickerGeometry,
 } from '~/utils/canvas-elements'
 import type { Point, Selection } from '~/utils/canvas-elements'
@@ -15,11 +18,18 @@ import type { Template } from '~/data/templates'
 import { loadPhoto, renderArtwork } from '~/utils/artwork'
 import type { Draft } from '~/utils/artwork'
 
-const props = defineProps<{ draft: Draft; template: Template; label: string }>()
+const props = defineProps<{
+  draft: Draft
+  template: Template
+  label: string
+  photoOnly?: boolean
+}>()
 const selection = defineModel<Selection | null>('selection', { required: true })
 const emit = defineEmits<{ edit: [patch: Partial<Draft>]; painted: [] }>()
 const canvas = ref<HTMLCanvasElement>()
 const surface = ref<SVGSVGElement>()
+const captionControl = ref<HTMLButtonElement>()
+const caption = shallowRef<ReturnType<typeof renderArtwork>>()
 const transient = shallowRef<Partial<Draft> | null>(null)
 const current = computed(() =>
   transient.value ? { ...props.draft, ...transient.value } : props.draft,
@@ -40,9 +50,28 @@ const boxes = computed(() =>
 const activeBox = computed(() => {
   const selected = selection.value
   if (!selected) return
+  if (selected.type === 'caption')
+    return current.value.caption.trim() ? caption.value?.box : undefined
   return selected.type === 'photo'
     ? frames.value[selected.index]
     : boxes.value[selected.index]
+})
+const stickerControls = computed(() => {
+  const box = activeBox.value
+  if (props.photoOnly || selection.value?.type !== 'sticker' || !box) return
+  const corner = rotate({ x: box.width / 2, y: box.height / 2 }, box.angle)
+  const other = rotate({ x: box.width / 2, y: -box.height / 2 }, box.angle)
+  const right = Math.max(Math.abs(corner.x), Math.abs(other.x))
+  const bottom = Math.max(Math.abs(corner.y), Math.abs(other.y))
+  const toPercent = (x: number, y: number) => ({
+    '--grip-x': (x * 100) / size.value.width + '%',
+    '--grip-y': (y * 100) / size.value.height + '%',
+  })
+  return {
+    move: toPercent(box.x, box.y),
+    rotate: toPercent(box.x, box.y - bottom),
+    resize: toPercent(box.x + right, box.y + bottom),
+  }
 })
 const cache = new Map<string, Promise<HTMLImageElement | null>>()
 const pointers = new Map<number, Point>()
@@ -54,12 +83,19 @@ let gesture:
       box: NonNullable<typeof activeBox.value>
       mode: Mode
       base: Draft
+      caption?: ReturnType<typeof renderArtwork>
       pinch?: number
     }
   | undefined
 let renderVersion = 0
 let request = 0
 let mounted = false
+const arrowDirections: Record<string, Point> = {
+  ArrowLeft: { x: -1, y: 0 },
+  ArrowRight: { x: 1, y: 0 },
+  ArrowUp: { x: 0, y: -1 },
+  ArrowDown: { x: 0, y: 1 },
+}
 
 function readImage(source: string) {
   let result = cache.get(source)
@@ -91,7 +127,8 @@ async function draw(
   ])
   if (version !== undefined && (!mounted || version !== renderVersion))
     return false
-  renderArtwork(target, draft, template, photos, scale, new Map(stickers))
+  const bounds = renderArtwork(target, draft, template, photos, scale, new Map(stickers))
+  if (version !== undefined) caption.value = bounds
   return true
 }
 function schedulePaint() {
@@ -110,7 +147,12 @@ async function snapshot() {
   await draw(target, props.draft, props.template, 3)
   return target
 }
-defineExpose({ snapshot })
+async function focusCaption() {
+  selection.value = { type: 'caption' }
+  await nextTick()
+  captionControl.value?.focus()
+}
+defineExpose({ snapshot, focusCaption })
 onMounted(async () => {
   mounted = true
   schedulePaint()
@@ -146,7 +188,7 @@ function position(event: PointerEvent): Point {
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 const direction = (center: Point, p: Point) =>
   (Math.atan2(p.y - center.y, p.x - center.x) * 180) / Math.PI
-function start(event: PointerEvent, mode: Mode = 'move') {
+function start(event: PointerEvent, mode: Mode = 'move', useSelection = false) {
   if (event.button !== 0 || pointers.size >= 2) return
   const point = position(event)
   if (gesture) {
@@ -159,28 +201,52 @@ function start(event: PointerEvent, mode: Mode = 'move') {
     surface.value?.setPointerCapture(event.pointerId)
     return
   }
-  const index = boxes.value.findLastIndex(
-    (box) => !!box && contains(box, point, 5),
-  )
+  const index = props.photoOnly
+    ? -1
+    : boxes.value.findLastIndex((box) => !!box && contains(box, point, 5))
   const photo = frames.value.findLastIndex(
     (frame, i) => !!props.draft.photos[i] && contains(frame, point),
   )
+  const hitCaption = !props.photoOnly && props.draft.caption.trim() &&
+    caption.value && contains(caption.value.box, point, 8)
   const pick: Selection | null =
-    mode !== 'move'
+    useSelection
       ? selection.value
       : index >= 0
         ? { type: 'sticker', index }
-        : photo >= 0
-          ? { type: 'photo', index: photo }
-          : null
-  selection.value = pick
+        : hitCaption
+          ? { type: 'caption' }
+          : photo >= 0
+            ? { type: 'photo', index: photo }
+            : null
+  if (pick || !props.photoOnly) selection.value = pick
   if (!pick) return
-  const box =
-    pick.type === 'sticker' ? boxes.value[pick.index] : frames.value[pick.index]
+  const box = activeBox.value
   if (!box) return
   pointers.set(event.pointerId, point)
   surface.value?.setPointerCapture(event.pointerId)
-  gesture = { pick, start: point, box, mode, base: props.draft }
+  gesture = { pick, start: point, box, mode, base: props.draft, caption: caption.value }
+}
+function moveCaption(anchor: NonNullable<typeof caption.value>, dx: number, dy: number) {
+  const { width, height } = size.value
+  return {
+    ...defaultCaption,
+    ...props.draft.captionStyle,
+    x: clamp((anchor.x + dx) / width * 100, 0, 100),
+    y: clamp((anchor.baseline + dy - height + 61) / height * 100, -100, 100),
+  }
+}
+function captionKeys(event: KeyboardEvent) {
+  if (event.key === 'Delete' || event.key === 'Backspace') {
+    event.preventDefault()
+    emit('edit', { caption: '' })
+    return
+  }
+  const delta = arrowDirections[event.key]
+  if (!delta || !caption.value) return
+  event.preventDefault()
+  const step = event.shiftKey ? 10 : 2
+  emit('edit', { captionStyle: moveCaption(caption.value, delta.x * step, delta.y * step) })
 }
 function move(event: PointerEvent) {
   if (!gesture || !pointers.has(event.pointerId)) return
@@ -192,6 +258,12 @@ function move(event: PointerEvent) {
     const [a, b] = [...pointers.values()] as [Point, Point]
     point = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
     zoom = distance(a, b) / pinch
+  }
+  if (pick.type === 'caption' && gesture.caption) {
+    transient.value = {
+      captionStyle: moveCaption(gesture.caption, point.x - start.x, point.y - start.y),
+    }
+    return
   }
   if (pick.type === 'photo') {
     const original = base.adjustments?.[pick.index] ?? defaultPhoto
@@ -211,6 +283,7 @@ function move(event: PointerEvent) {
     transient.value = { adjustments }
     return
   }
+  if (pick.type !== 'sticker') return
   const stickers = [...base.stickers]
   const item = stickers[pick.index]
   if (!item) return
@@ -236,6 +309,32 @@ function move(event: PointerEvent) {
     stickers[pick.index] = { ...item, angle: ((angle + 540) % 360) - 180 }
   }
   transient.value = { stickers }
+}
+function nudgeSticker(event: KeyboardEvent, mode: Mode) {
+  const delta = arrowDirections[event.key]
+  const pick = selection.value
+  const box = activeBox.value
+  if (!delta || gesture || !box || pick?.type !== 'sticker') return
+  const stickers = [...props.draft.stickers]
+  const sticker = stickers[pick.index]
+  if (!sticker) return
+  event.preventDefault()
+  const step = event.shiftKey ? 5 : 1
+  const direction = delta.x - delta.y
+  if (mode === 'move') {
+    stickers[pick.index] = placeSticker(
+      sticker,
+      { x: box.x + delta.x * step, y: box.y + delta.y * step },
+      size.value.width,
+      size.value.height,
+      frames.value,
+    )
+  } else if (mode === 'resize') {
+    stickers[pick.index] = { ...sticker, size: clamp(sticker.size + direction * step, 5, 55) }
+  } else {
+    stickers[pick.index] = { ...sticker, angle: ((sticker.angle + direction * step + 540) % 360) - 180 }
+  }
+  emit('edit', { stickers })
 }
 function cancel() {
   const captured = [...pointers.keys()]
@@ -294,23 +393,68 @@ function finish(event: PointerEvent) {
           :width="activeBox.width"
           :height="activeBox.height"
         />
-        <template v-if="selection?.type === 'sticker'">
-          <circle
-            class="artwork-handle artwork-rotate"
-            :cx="activeBox.width / 2"
-            :cy="-activeBox.height / 2"
-            r="8"
-            @pointerdown.stop="start($event, 'rotate')"
-          />
-          <circle
-            class="artwork-handle artwork-resize"
-            :cx="activeBox.width / 2"
-            :cy="activeBox.height / 2"
-            r="8"
-            @pointerdown.stop="start($event, 'resize')"
-          />
-        </template>
       </g>
     </svg>
+    <template v-if="selection?.type === 'caption' && activeBox && !photoOnly">
+      <button
+        ref="captionControl"
+        type="button"
+        class="sticker-grip sticker-grip-move"
+        :style="{ '--grip-x': activeBox.x / size.width * 100 + '%', '--grip-y': activeBox.y / size.height * 100 + '%' }"
+        aria-label="Move caption with arrow keys. Press Delete to remove."
+        @keydown="captionKeys"
+      >
+        <Move :size="15" aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        class="sticker-grip caption-delete-grip"
+        :style="{ '--grip-x': (activeBox.x + activeBox.width / 2) / size.width * 100 + '%', '--grip-y': activeBox.y / size.height * 100 + '%' }"
+        aria-label="Delete caption from artwork"
+        title="Delete caption"
+        @click="emit('edit', { caption: '' })"
+      >
+        <Trash2 :size="15" aria-hidden="true" />
+      </button>
+    </template>
+    <template v-if="stickerControls">
+      <p class="sr-only" id="sticker-keyboard-help">
+        Use the arrow keys to adjust the sticker. Hold Shift for larger steps.
+      </p>
+      <button
+        type="button"
+        class="sticker-grip sticker-grip-move"
+        :style="stickerControls.move"
+        aria-label="Move sticker"
+        aria-describedby="sticker-keyboard-help"
+        @keydown="nudgeSticker($event, 'move')"
+      >
+        <Move :size="15" aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        class="sticker-grip sticker-grip-rotate"
+        :style="stickerControls.rotate"
+        aria-label="Rotate sticker"
+        aria-describedby="sticker-keyboard-help"
+        title="Drag to rotate"
+        @pointerdown="start($event, 'rotate', true)"
+        @keydown="nudgeSticker($event, 'rotate')"
+      >
+        <RotateCw :size="15" aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        class="sticker-grip sticker-grip-resize"
+        :style="stickerControls.resize"
+        aria-label="Resize sticker"
+        aria-describedby="sticker-keyboard-help"
+        title="Drag to resize"
+        @pointerdown="start($event, 'resize', true)"
+        @keydown="nudgeSticker($event, 'resize')"
+      >
+        <Scaling :size="15" aria-hidden="true" />
+      </button>
+    </template>
   </div>
 </template>

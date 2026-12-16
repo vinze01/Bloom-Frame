@@ -38,6 +38,10 @@ const templatePreview = ref<Template | null>(null)
 const sharing = ref(false)
 const uploadInput = ref<HTMLInputElement>()
 const cameraSlots = ref<number[] | null>(null)
+const cameraNeedsReview = computed(() => {
+  const slots = cameraSlots.value
+  return props.group === 'gift' || (slots?.length === 1 && !!draft.value.photos[slots[0]!])
+})
 const shareImage = ref('')
 const selected = ref<Selection | null>(null)
 const stickerIndex = computed(() =>
@@ -50,6 +54,21 @@ const photoIndex = computed(() =>
     ? selected.value.index
     : null,
 )
+const photoEditor = ref<HTMLDialogElement>()
+const photoEditorOpen = ref(false)
+const photoAdjustmentPreview = shallowRef<PhotoAdjustment>()
+const canvasDraft = computed(() => {
+  const live = photoAdjustmentPreview.value
+  const index = photoIndex.value
+  if (!live || index === null) return draft.value
+  const adjustments = [...(draft.value.adjustments ?? [])]
+  adjustments[index] = live
+  return { ...draft.value, adjustments }
+})
+watch(photoIndex, () => {
+  photoAdjustmentPreview.value = undefined
+  if (photoIndex.value === null) photoEditor.value?.close()
+})
 const uploadTarget = ref<number | null>(null)
 const status = ref('')
 const ready = ref(false)
@@ -65,6 +84,9 @@ const missingPhotoSlots = computed(() =>
 )
 const hasPhotos = computed(
   () => missingPhotoSlots.value.length < draft.value.count,
+)
+const filledPhotoCount = computed(
+  () => draft.value.count - missingPhotoSlots.value.length,
 )
 const cameraLabel = computed(() => {
   if (props.group === 'gift') return 'Take a Photo'
@@ -98,6 +120,8 @@ function change(update: Partial<Draft>) {
   past.value = [...past.value.slice(-19), draft.value]
   future.value = []
   draft.value = { ...draft.value, ...update }
+  if (update.caption !== undefined && !update.caption.trim() && selected.value?.type === 'caption')
+    selected.value = null
 }
 function undo() {
   const previous = past.value.at(-1)
@@ -132,15 +156,6 @@ function choose(id: string) {
 }
 function selectSticker(index: number) {
   selected.value = index < 0 ? null : { type: 'sticker', index }
-}
-function setSticker(patch: Partial<Draft['stickers'][number]>) {
-  const index = stickerIndex.value
-  if (index === null || !draft.value.stickers[index]) return
-  change({
-    stickers: draft.value.stickers.map((item, i) =>
-      i === index ? { ...item, ...patch } : item,
-    ),
-  })
 }
 function addSticker(
   kind: StickerKind,
@@ -190,11 +205,33 @@ function setPhoto(slot: number, source: string | null) {
   selected.value = source ? { type: 'photo', index: slot } : null
 }
 function editPhoto(patch: Partial<PhotoAdjustment>) {
+  photoAdjustmentPreview.value = undefined
   const index = photoIndex.value
   if (index === null) return
   const adjustments = [...(draft.value.adjustments ?? [])]
   adjustments[index] = { ...defaultPhoto, ...adjustments[index], ...patch }
   change({ adjustments })
+}
+function previewPhoto(patch: Partial<PhotoAdjustment>) {
+  const index = photoIndex.value
+  if (index === null) return
+  photoAdjustmentPreview.value = {
+    ...defaultPhoto,
+    ...draft.value.adjustments?.[index],
+    ...patch,
+  }
+}
+function openPhotoEditor(index: number | null = photoIndex.value) {
+  const slot = index ?? draft.value.photos.slice(0, draft.value.count).findIndex(Boolean)
+  const dialog = photoEditor.value
+  if (!dialog || dialog.open || slot < 0 || !draft.value.photos[slot]) return
+  selected.value = { type: 'photo', index: slot }
+  dialog.showModal()
+  photoEditorOpen.value = true
+}
+function closePhotoEditor() {
+  photoAdjustmentPreview.value = undefined
+  photoEditorOpen.value = false
 }
 function editCaption(patch: Partial<CaptionStyle>) {
   change({
@@ -271,13 +308,16 @@ async function upload(event: Event) {
   }
 }
 function useSample() {
+  const missing = missingPhotoSlots.value
+  if (!missing.length) return
+  const photos = [...draft.value.photos]
+  const adjustments = [...(draft.value.adjustments ?? [])]
+  for (const slot of missing) {
+    photos[slot] = samplePhoto(template.value.photos[slot] ?? slot)
+    adjustments[slot] = undefined
+  }
   selected.value = null
-  change({
-    adjustments: [],
-    photos: Array.from({ length: 4 }, (_, i) =>
-      i < draft.value.count ? samplePhoto(template.value.photos[i] ?? i) : null,
-    ),
-  })
+  change({ photos, adjustments })
 }
 async function exportImage(format: 'png' | 'jpeg') {
   if (!canvas.value) return
@@ -405,6 +445,28 @@ onBeforeUnmount(() => {
       </div>
     </header>
     <p v-if="status" class="status" role="status">{{ status }}</p>
+    <dialog
+      ref="photoEditor"
+      class="paper-dialog photo-editor"
+      aria-labelledby="photo-editor-title"
+      @close="closePhotoEditor"
+    >
+      <div class="photo-editor-content">
+        <header class="photo-editor-heading">
+          <h2 id="photo-editor-title">Adjust photo {{ (photoIndex ?? 0) + 1 }}</h2>
+          <button class="button primary" @click="photoEditor?.close()">Done</button>
+        </header>
+        <div class="photo-editor-layout">
+          <div id="photo-editor-preview" class="photo-editor-preview"></div>
+          <PhotoAdjustmentTools
+            v-if="photoEditorOpen && photoIndex !== null"
+            :value="canvasDraft.adjustments?.[photoIndex] ?? defaultPhoto"
+            @preview="previewPhoto"
+            @edit="editPhoto"
+          />
+        </div>
+      </div>
+    </dialog>
     <div class="studio-grid">
       <aside class="studio-assets">
         <div class="tool-group">
@@ -475,6 +537,9 @@ onBeforeUnmount(() => {
             <Camera :size="16" />
             {{ cameraLabel }}
           </button>
+          <p v-if="group === 'booth'" class="frame-progress" role="status">
+            {{ filledPhotoCount }} of {{ draft.count }} frames filled
+          </p>
           <p
             v-if="group === 'booth' && !missingPhotoSlots.length"
             class="field-note"
@@ -507,8 +572,8 @@ onBeforeUnmount(() => {
                   <Camera :size="13" /></button
                 ><button
                   :aria-label="'Adjust photo ' + n"
-                  :aria-pressed="photoIndex === n - 1"
-                  @click="selected = { type: 'photo', index: n - 1 }"
+                  aria-haspopup="dialog"
+                  @click="openPhotoEditor(n - 1)"
                 >
                   <SlidersHorizontal :size="14" /></button
                 ><button
@@ -520,8 +585,13 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </div>
-          <button class="text-link" @click="useSample">
-            Try sample photos
+          <button
+            v-if="missingPhotoSlots.length"
+            class="text-link"
+            :disabled="loading"
+            @click="useSample"
+          >
+            {{ hasPhotos ? 'Fill empty frames with samples' : 'Try sample photos' }}
           </button>
           <p class="field-note">Your draft stays on this device.</p>
         </div>
@@ -530,22 +600,34 @@ onBeforeUnmount(() => {
         <PhotoCamera
           v-if="cameraSlots"
           :slots="cameraSlots"
+          :photos="draft.photos.slice(0, draft.count)"
           :filter="draft.filter"
-          :review="group === 'gift'"
+          :review="cameraNeedsReview"
           @upload="cameraUpload"
           @capture="capturePhoto"
           @close="cameraSlots = null"
         />
-        <StudioCanvas
-          ref="canvas"
-          v-model:selection="selected"
-          :draft="draft"
-          :template="template"
-          :label="canvasLabel"
-          @edit="change"
-          @painted="painted = true"
-        />
+        <Teleport to="#photo-editor-preview" :disabled="!photoEditorOpen">
+          <StudioCanvas
+            ref="canvas"
+            v-model:selection="selected"
+            :draft="canvasDraft"
+            :template="template"
+            :label="canvasLabel"
+            :photo-only="photoEditorOpen"
+            @edit="change"
+            @painted="painted = true"
+          />
+        </Teleport>
         <div class="canvas-toolbar">
+          <button
+            v-if="hasPhotos"
+            class="button secondary"
+            aria-haspopup="dialog"
+            @click="openPhotoEditor()"
+          >
+            <SlidersHorizontal :size="16" /> Adjust photo
+          </button>
           <button
             class="button primary"
             :disabled="!painted || !hasPhotos || !!cameraSlots"
@@ -563,18 +645,11 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <aside class="studio-settings">
-        <PhotoAdjustmentTools
-          v-if="photoIndex !== null"
-          :index="photoIndex"
-          :value="draft.adjustments?.[photoIndex] ?? defaultPhoto"
-          @edit="editPhoto"
-        />
         <StickerTools
           :stickers="draft.stickers"
           :selected="stickerIndex"
           @add="addSticker"
           @select="selectSticker"
-          @edit="setSticker"
           @duplicate="duplicateSticker"
           @layer="moveLayer"
           @remove="removeSticker"
@@ -667,6 +742,10 @@ onBeforeUnmount(() => {
               "
             ></textarea>
           </label>
+          <div v-if="draft.caption.trim()" class="caption-actions">
+            <button class="text-link" @click="canvas?.focusCaption()">Position caption</button>
+            <button class="text-link" @click="change({ caption: '' })">Remove caption</button>
+          </div>
           <CaptionTools
             :value="draft.captionStyle ?? defaultCaption"
             :ink="draft.ink"

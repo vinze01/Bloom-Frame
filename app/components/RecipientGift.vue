@@ -15,6 +15,8 @@ const phase = ref<'sealed' | 'opening' | 'opened'>(
 const heading = ref<HTMLElement>()
 const paper = ref<HTMLElement>()
 const artwork = ref<HTMLImageElement>()
+const imageState = ref<'loading' | 'ready' | 'error'>('loading')
+const imageAttempt = ref(0)
 const hasImageHandoff = ref(false)
 let imageHandoff: Animation | undefined
 const openButton = ref<HTMLButtonElement>()
@@ -66,7 +68,7 @@ async function revealGift() {
       hasImageHandoff.value = false
     }
   }
-  heading.value?.focus({ preventScroll: true })
+  heading.value?.focus()
 }
 
 function resetMotion() {
@@ -100,9 +102,19 @@ watch(
     phase.value = value ? 'sealed' : 'opened'
   },
 )
+watch(() => props.image, () => {
+  imageState.value = 'loading'
+})
+
+function retryImage() {
+  imageState.value = 'loading'
+  imageAttempt.value++
+}
 
 onMounted(() => {
   ready.value = true
+  if (artwork.value?.complete)
+    imageState.value = artwork.value.naturalWidth ? 'ready' : 'error'
 })
 onBeforeUnmount(resetMotion)
 </script>
@@ -110,7 +122,9 @@ onBeforeUnmount(resetMotion)
 <template>
   <div class="recipient-gift" :data-phase="phase">
     <p v-if="preview" class="eyebrow gift-preview-label">Recipient preview</p>
-    <Flower2 class="gift-bloom" :size="29" aria-hidden="true" />
+    <slot name="brand">
+      <Flower2 class="gift-bloom" :size="29" aria-hidden="true" />
+    </slot>
     <h2 ref="heading" class="gift-heading" tabindex="-1">
       {{ recipient ? 'For ' + recipient : 'A little keepsake' }}
     </h2>
@@ -146,25 +160,36 @@ onBeforeUnmount(resetMotion)
       </button>
     </template>
     <div
-      v-if="phase !== 'sealed'"
       v-show="phase === 'opened'"
       class="gift-reveal"
       :class="{ 'gift-reveal-animated': reveal && phase === 'opened' }"
     >
       <img
         ref="artwork"
+        v-show="imageState !== 'error'"
+        :key="image + imageAttempt"
         class="gift-image"
         :class="{ 'gift-image-handoff': hasImageHandoff }"
         :src="image"
+        decoding="async"
         alt="The finished Bloomframe photo keepsake"
+        @load="imageState = 'ready'"
+        @error="imageState = 'error'"
       />
+      <p v-if="imageState === 'loading'" class="gift-image-status" role="status">
+        Loading your keepsake image…
+      </p>
+      <div v-else-if="imageState === 'error'" class="gift-image-status">
+        <p role="status">The keepsake image couldn’t load.</p>
+        <button class="button secondary" @click="retryImage">Retry image</button>
+      </div>
       <p v-if="message" class="gift-message">{{ message }}</p>
       <div class="inline-controls">
         <button v-if="reveal" class="button secondary" @click="replay">
           <RotateCcw :size="15" /> Replay opening
         </button>
         <a
-          v-if="!preview"
+          v-if="!preview && imageState === 'ready'"
           class="button secondary"
           :href="image"
           download="bloomframe-keepsake.jpg"

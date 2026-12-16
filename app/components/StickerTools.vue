@@ -1,49 +1,88 @@
 <script setup lang="ts">
-import { ArrowDown, ArrowUp, Copy, ImagePlus, Trash2 } from 'lucide-vue-next'
+import {
+  ArrowDown,
+  ArrowUp,
+  Copy,
+  ImagePlus,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-vue-next'
 import { stickerGroups, stickerName } from '~/data/stickers'
 import type { Sticker, StickerKind } from '~/data/templates'
 const props = defineProps<{ stickers: Sticker[]; selected: number | null }>()
 const emit = defineEmits<{
   add: [kind: StickerKind, image?: { source: string; aspect: number }]
   select: [index: number]
-  edit: [patch: Partial<Sticker>]
   duplicate: []
   remove: []
   layer: [direction: number]
 }>()
-const group = ref('Flowers')
+const gallery = ref<HTMLDialogElement>()
+const results = ref<HTMLElement>()
+const group = ref('All')
+const search = ref('')
 const input = ref<HTMLInputElement>()
 const error = ref('')
 const loading = ref(false)
+let gallerySession = 0
 const selected = computed(() =>
   props.selected === null ? undefined : props.stickers[props.selected],
 )
-const items = computed(
-  () => stickerGroups.find((category) => category.name === group.value)?.items,
+const categories = ['All', ...stickerGroups.map((category) => category.name)]
+const filteredGroups = computed(() => {
+  const term = search.value.trim().toLowerCase()
+  return stickerGroups
+    .filter((category) => group.value === 'All' || category.name === group.value)
+    .map((category) => ({
+      name: category.name,
+      items: category.items.filter((item) =>
+        `${item.name} ${item.id} ${category.name} ${item.glyph}`.toLowerCase().includes(term),
+      ),
+    }))
+    .filter((category) => category.items.length)
+})
+const resultCount = computed(() =>
+  filteredGroups.value.reduce((total, category) => total + category.items.length, 0),
 )
-const sliders = [
-  { key: 'x', name: 'Sticker horizontal position', min: 0, max: 100 },
-  { key: 'y', name: 'Sticker vertical position', min: 0, max: 100 },
-  { key: 'size', name: 'Sticker size', min: 5, max: 55 },
-  { key: 'angle', name: 'Sticker rotation', min: -180, max: 180 },
-] as const
+const atLimit = computed(() => props.stickers.length >= 24)
+watch([group, search], () => {
+  if (results.value) results.value.scrollTop = 0
+})
+function openGallery() {
+  gallerySession++
+  group.value = 'All'
+  search.value = ''
+  error.value = ''
+  if (results.value) results.value.scrollTop = 0
+  gallery.value?.showModal()
+}
+function addSticker(kind: StickerKind, image?: { source: string; aspect: number }) {
+  if (atLimit.value) return
+  emit('add', kind, image)
+  gallery.value?.close()
+}
 async function upload(event: Event) {
   const field = event.target as HTMLInputElement
   const file = field.files?.[0]
   field.value = ''
   if (!file) return
+  const session = gallerySession
   error.value = ''
   loading.value = true
   try {
     const { importPhoto, loadPhoto } = await import('~/utils/artwork')
     const source = await importPhoto(file, true)
     const decoded = await loadPhoto(source)
-    emit('add', 'image', {
+    if (!gallery.value?.open || session !== gallerySession) return
+    addSticker('image', {
       source,
       aspect: decoded.naturalWidth / decoded.naturalHeight,
     })
   } catch (failure) {
-    error.value = (failure as Error).message
+    if (gallery.value?.open && session === gallerySession)
+      error.value = (failure as Error).message
   } finally {
     loading.value = false
   }
@@ -52,44 +91,77 @@ async function upload(event: Event) {
 <template>
   <details class="tool-group" open>
     <summary>Stickers</summary>
-    <label
-      >Sticker category
-      <select v-model="group">
-        <option v-for="category in stickerGroups" :key="category.name">
-          {{ category.name }}
-        </option>
-      </select>
-    </label>
-    <div class="sticker-palette">
-      <button
-        v-for="item in items"
-        :key="item.id"
-        class="icon-button"
-        :aria-label="'Add ' + item.name"
-        :title="item.name"
-        :disabled="stickers.length >= 24"
-        @click="emit('add', item.id)"
-      >
-        <span aria-hidden="true">{{ item.glyph }}</span>
-      </button>
-    </div>
-    <input
-      ref="input"
-      type="file"
-      accept="image/png,image/jpeg,image/webp"
-      hidden
-      @change="upload"
-    />
-    <button
-      class="button secondary wide"
-      :disabled="loading || stickers.length >= 24"
-      @click="input?.click()"
-    >
-      <ImagePlus :size="16" />
-      {{ loading ? 'Opening sticker…' : 'Upload sticker' }}
+    <button class="button secondary wide" aria-haspopup="dialog" @click="openGallery">
+      <Plus :size="16" /> Add Sticker
     </button>
-    <p v-if="error" role="alert">{{ error }}</p>
-    <p v-if="stickers.length >= 24" class="field-note">
+    <dialog
+      ref="gallery"
+      class="paper-dialog sticker-gallery"
+      aria-labelledby="sticker-gallery-title"
+    >
+      <div class="sticker-gallery-inner">
+        <header class="sticker-gallery-header">
+          <div class="sticker-gallery-heading">
+            <h2 id="sticker-gallery-title">Add a sticker</h2>
+            <button class="icon-button" aria-label="Close sticker gallery" @click="gallery?.close()">
+              <X :size="18" />
+            </button>
+          </div>
+          <div class="sticker-gallery-actions">
+            <label class="sticker-search">
+              <Search :size="16" aria-hidden="true" />
+              <input v-model="search" type="search" aria-label="Search stickers" placeholder="Search" />
+            </label>
+            <input
+              ref="input"
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              hidden
+              @change="upload"
+            />
+            <button class="button secondary" :disabled="loading || atLimit" @click="input?.click()">
+              <ImagePlus :size="16" />
+              {{ loading ? 'Opening…' : 'Upload sticker' }}
+            </button>
+          </div>
+          <div class="sticker-filters" role="group" aria-label="Sticker category">
+            <button
+              v-for="category in categories"
+              :key="category"
+              :aria-pressed="category === group"
+              @click="group = category"
+            >
+              {{ category }}
+            </button>
+          </div>
+          <p v-if="error" class="field-note" role="alert">{{ error }}</p>
+          <p v-if="atLimit" class="field-note" role="status">
+            This design has 24 stickers. Remove one to add another.
+          </p>
+          <p class="sr-only" role="status">{{ resultCount }} stickers found</p>
+        </header>
+        <div ref="results" class="sticker-gallery-results">
+          <p v-if="!resultCount" class="sticker-empty">No matching stickers. Try a different search or category.</p>
+          <section v-for="category in filteredGroups" :key="category.name" class="sticker-gallery-section">
+            <h3>{{ category.name }}</h3>
+            <div class="sticker-gallery-grid">
+              <button
+                v-for="item in category.items"
+                :key="item.id"
+                class="sticker-card"
+                :aria-label="'Add ' + item.name"
+                :disabled="atLimit"
+                @click="addSticker(item.id)"
+              >
+                <span class="sticker-card-glyph" aria-hidden="true">{{ item.glyph }}</span>
+                <span>{{ item.name }}</span>
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </dialog>
+    <p v-if="atLimit" class="field-note">
       This design has 24 stickers. Remove one to add another.
     </p>
     <label v-if="stickers.length"
@@ -111,27 +183,6 @@ async function upload(event: Event) {
       </select>
     </label>
     <div v-if="selected">
-      <p class="field-note">
-        {{
-          selected.photo === undefined
-            ? 'On the artwork'
-            : 'Anchored to photo ' + (selected.photo + 1)
-        }}
-      </p>
-      <label v-for="slider in sliders" :key="slider.key"
-        >{{ slider.name }}
-        <input
-          type="range"
-          :min="slider.min"
-          :max="slider.max"
-          :value="selected[slider.key]"
-          @change="
-            emit('edit', {
-              [slider.key]: Number(($event.target as HTMLInputElement).value),
-            })
-          "
-        />
-      </label>
       <div class="inline-controls">
         <button
           class="icon-button"

@@ -22,7 +22,7 @@ export type CaptionStyle = {
   y: number
   highlight: string
 }
-export type Selection = { type: 'photo' | 'sticker'; index: number }
+export type Selection = { type: 'photo' | 'sticker'; index: number } | { type: 'caption' }
 
 export const fonts = {
   editorial: {

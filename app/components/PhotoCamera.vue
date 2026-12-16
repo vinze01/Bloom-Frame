@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { Camera, RefreshCw, X } from 'lucide-vue-next'
+import { Camera, Check, RefreshCw, Square, X } from 'lucide-vue-next'
 const props = defineProps<{
   slots: number[]
+  photos: (string | null)[]
   filter: string
   review?: boolean
 }>()
@@ -11,11 +12,14 @@ const emit = defineEmits<{
   upload: []
 }>()
 const dialog = ref<HTMLDialogElement>()
+const closeButton = ref<HTMLButtonElement>()
 const captured = ref<{ slot: number; image: string }>()
+const still = ref<string>()
 const video = ref<HTMLVideoElement>()
 const shutter = ref<HTMLElement>()
 const usePhotoButton = ref<HTMLButtonElement>()
 const takePhotoButton = ref<HTMLButtonElement>()
+const stopPhotoButton = ref<HTMLButtonElement>()
 const shot = ref<{ position: number; total: number; frame: number }>()
 const stream = shallowRef<MediaStream>()
 const countdown = ref(0)
@@ -24,30 +28,37 @@ const ready = ref(false)
 const error = ref('')
 const facing = ref<'user' | 'environment'>('user')
 let generation = 0
+let captureRun = 0
 let timeout: ReturnType<typeof setTimeout> | undefined
 let finishDelay: (() => void) | undefined
 let shutterAnimation: Animation | undefined
-function stop() {
-  generation++
+function cancelCapture() {
+  captureRun++
   shutterAnimation?.cancel()
   shutterAnimation = undefined
   shot.value = undefined
+  still.value = undefined
   clearTimeout(timeout)
   finishDelay?.()
   finishDelay = undefined
-  stream.value?.getTracks().forEach((track) => track.stop())
-  stream.value = undefined
-  ready.value = false
   busy.value = false
   countdown.value = 0
 }
-function delay() {
+function stop() {
+  generation++
+  cancelCapture()
+  stream.value?.getTracks().forEach((track) => track.stop())
+  stream.value = undefined
+  if (video.value) video.value.srcObject = null
+  ready.value = false
+}
+function delay(ms: number) {
   return new Promise<void>((resolve) => {
     finishDelay = resolve
     timeout = setTimeout(() => {
       finishDelay = undefined
       resolve()
-    }, 1000)
+    }, ms)
   })
 }
 async function start() {
@@ -108,24 +119,30 @@ function pulseShutter() {
   )
     return
   shutterAnimation?.cancel()
-  shutterAnimation = layer.animate([{ opacity: 0.8 }, { opacity: 0 }], {
-    duration: 210,
+  shutterAnimation = layer.animate([{ opacity: 1 }, { opacity: 0 }], {
+    duration: 260,
     easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
   })
-  return shutterAnimation.finished.catch(() => undefined)
 }
 async function capture() {
   if (!ready.value || busy.value || !props.slots.length) return
-  const attempt = generation
+  const run = ++captureRun
   const slots = [...props.slots]
+  const review = props.review
+  const motion = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
   busy.value = true
   error.value = ''
   try {
     for (const [index, slot] of slots.entries()) {
       shot.value = { position: index + 1, total: slots.length, frame: slot + 1 }
+      if (index === 0) {
+        await nextTick()
+        if (run !== captureRun) return
+        stopPhotoButton.value?.focus({ preventScroll: true })
+      }
       for (countdown.value = 3; countdown.value > 0; countdown.value--) {
-        await delay()
-        if (attempt !== generation) return
+        await delay(1000)
+        if (run !== captureRun) return
       }
       const frame = video.value
       if (!frame?.videoWidth) throw new Error('Camera frame was unavailable.')
@@ -139,27 +156,39 @@ async function capture() {
       }
       ctx.drawImage(frame, 0, 0)
       const image = canvas.toDataURL('image/jpeg', 0.92)
-      const shutterSettled = pulseShutter()
-      if (props.review) {
+      pulseShutter()
+      if (review) {
         captured.value = { slot, image }
         await nextTick()
         usePhotoButton.value?.focus({ preventScroll: true })
         return
       }
       emit('capture', slot, image)
-      if (index === slots.length - 1 && shutterSettled) await shutterSettled
+      if (motion) {
+        still.value = image
+        await delay(440)
+        if (run !== captureRun) return
+        still.value = undefined
+      }
     }
-    if (attempt === generation) emit('close')
+    emit('close')
   } catch {
     error.value =
       'The frame could not be captured. Try again or upload an image.'
   } finally {
-    if (attempt === generation) {
+    if (run === captureRun) {
       busy.value = false
       countdown.value = 0
       shot.value = undefined
     }
   }
+}
+async function stopTakingPhotos() {
+  cancelCapture()
+  await nextTick()
+  const action = takePhotoButton.value
+  if (action && !action.disabled) action.focus({ preventScroll: true })
+  else closeButton.value?.focus({ preventScroll: true })
 }
 async function retake() {
   captured.value = undefined
@@ -187,8 +216,9 @@ onBeforeUnmount(stop)
   >
     <section class="camera-panel">
       <div class="panel-heading">
-        <strong>Live camera</strong
+        <strong>{{ captured ? 'Review photo' : 'Live camera' }}</strong
         ><button
+          ref="closeButton"
           class="icon-button"
           aria-label="Close camera"
           @click="emit('close')"
@@ -205,6 +235,18 @@ onBeforeUnmount(stop)
           aria-hidden="true"
           :style="{ filter, transform: facing === 'user' ? 'scaleX(-1)' : '' }"
         />
+        <Transition name="camera-still">
+          <img
+            v-if="still"
+            class="camera-result camera-still"
+            :src="still"
+            :style="{ filter }"
+            alt=""
+          />
+        </Transition>
+        <div v-if="ready && !captured && !still" class="camera-guides" aria-hidden="true">
+          <i></i><i></i><i></i><i></i>
+        </div>
         <Transition name="camera-review">
           <img
             v-if="captured"
@@ -241,6 +283,21 @@ onBeforeUnmount(stop)
           aria-hidden="true"
         ></span>
       </div>
+      <ol class="camera-film" aria-label="Frames in your keepsake">
+        <li
+          v-for="(photo, index) in photos"
+          :key="index"
+          :aria-current="shot?.frame === index + 1 ? 'step' : undefined"
+          :class="{ 'film-queued': slots.includes(index), 'film-filled': !!photo }"
+        >
+          <span class="sr-only">
+            Frame {{ index + 1 }}{{ photo ? ', filled' : ', empty' }}
+          </span>
+          <img v-if="photo" :key="photo" :src="photo" :style="{ filter }" alt="" />
+          <span v-else class="film-empty" aria-hidden="true">{{ index + 1 }}</span>
+          <Check v-if="photo" class="film-check" :size="13" aria-hidden="true" />
+        </li>
+      </ol>
       <p v-if="error" role="alert">{{ error }}</p>
       <p v-else-if="!ready" role="status">Waiting for camera access…</p>
       <div v-if="captured" class="inline-controls">
@@ -248,6 +305,11 @@ onBeforeUnmount(stop)
           Use photo
         </button>
         <button class="button secondary" @click="retake">Retake</button>
+      </div>
+      <div v-else-if="shot" class="inline-controls">
+        <button ref="stopPhotoButton" class="button secondary" @click="stopTakingPhotos">
+          <Square :size="14" /> Stop capture
+        </button>
       </div>
       <div v-else class="inline-controls">
         <button v-if="error && !ready" class="button primary" @click="start">
@@ -262,8 +324,8 @@ onBeforeUnmount(stop)
         >
           <Camera :size="16" />
           {{
-            shot
-              ? 'Capturing…'
+            !slots.length
+              ? 'All frames filled'
               : slots.length === 1
                 ? 'Take photo'
                 : 'Take ' + slots.length + ' photos'

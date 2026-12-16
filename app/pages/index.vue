@@ -11,11 +11,35 @@ import {
   Layers3,
   Mail,
   Sparkles,
+  X,
 } from 'lucide-vue-next'
-import { samplePhoto, templates } from '~/data/templates'
+import { findTemplate, samplePhoto, templates } from '~/data/templates'
 import type { Template } from '~/data/templates'
+import { loadPhoto, makeDraft, renderArtwork } from '~/utils/artwork'
 const selected = ref<Template | null>(null)
 const demo = ref(false)
+const giftDemo = ref<HTMLDialogElement>()
+const showGiftDemo = ref(false)
+const demoTemplate = findTemplate('thank-you-for-being-here', 'gift')
+const demoPhoto = samplePhoto(demoTemplate.photos[0]!)
+const giftDemoImage = ref(demoPhoto)
+let preparingGiftDemo = false
+async function openGiftDemo() {
+  giftDemo.value?.showModal()
+  showGiftDemo.value = true
+  if (preparingGiftDemo || giftDemoImage.value !== demoPhoto) return
+  preparingGiftDemo = true
+  try {
+    const [photo] = await Promise.all([loadPhoto(demoPhoto), document.fonts.ready])
+    const canvas = document.createElement('canvas')
+    renderArtwork(canvas, makeDraft(demoTemplate), demoTemplate, [photo], 1)
+    giftDemoImage.value = canvas.toDataURL('image/jpeg', 0.9)
+  } catch {
+    // Keep the sample photograph available if the canvas cannot be rendered.
+  } finally {
+    preparingGiftDemo = false
+  }
+}
 const demoFrames = [
   { photo: 0, description: 'Two friends laughing outdoors' },
   { photo: 5, description: 'Friends laughing over a book in the park' },
@@ -72,8 +96,10 @@ const features = [
       class="hero-art"
       aria-label="A sample photobooth strip and botanical keepsake titled In full bloom"
     >
-      <div class="orbit orbit-one"></div>
-      <div class="orbit orbit-two"></div>
+      <div class="hero-orbits" aria-hidden="true">
+        <div class="orbit orbit-one"></div>
+        <div class="orbit orbit-two"></div>
+      </div>
       <span class="hero-spark spark-one">✧</span
       ><span class="hero-spark spark-two">✦</span
       ><span class="hero-spark spark-three">✦</span>
@@ -210,8 +236,36 @@ const features = [
           Download a print-ready image or publish a little gift they can open
           from a link.
         </p>
+        <button class="text-link" @click="openGiftDemo">
+          Open a sample gift <ArrowRight :size="15" />
+        </button>
       </div>
     </div>
   </section>
+  <dialog
+    ref="giftDemo"
+    class="paper-dialog share-dialog sample-gift-dialog"
+    aria-label="Sample keepsake"
+    @close="showGiftDemo = false"
+  >
+    <div class="panel-heading">
+      <strong>Sample keepsake</strong>
+      <button
+        class="icon-button"
+        aria-label="Close sample keepsake"
+        @click="giftDemo?.close()"
+      >
+        <X :size="18" />
+      </button>
+    </div>
+    <RecipientGift
+      v-if="showGiftDemo"
+      recipient=""
+      message="Here’s to more afternoons like this one."
+      :image="giftDemoImage"
+      reveal
+      preview
+    />
+  </dialog>
   <TemplateDialog v-model="selected" />
 </template>

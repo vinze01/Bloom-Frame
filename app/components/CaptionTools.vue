@@ -8,7 +8,7 @@ const sliders = [
   { key: 'spacing', name: 'Letter spacing', min: -2, max: 12, step: 0.25 },
   { key: 'lineHeight', name: 'Line height', min: 0.8, max: 2, step: 0.05 },
   { key: 'x', name: 'Text horizontal position', min: 0, max: 100, step: 1 },
-  { key: 'y', name: 'Text vertical position', min: -82, max: 5, step: 1 },
+  { key: 'y', name: 'Text vertical position', min: -100, max: 15, step: 1 },
 ] as const
 </script>
 <template>
